@@ -23,7 +23,7 @@ const REFRESH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const setRefreshCookie = (res, refreshToken) => {
     res.cookie("refreshToken", refreshToken, {
         httpOnly: true,
-        sameSite: "strict",
+        sameSite: "lax",
         maxAge: REFRESH_COOKIE_MAX_AGE,
     });
 };
@@ -207,7 +207,7 @@ const logout = async (req, res) => {
 
     res.clearCookie("refreshToken", {
         httpOnly: true,
-        sameSite: "strict",
+        sameSite: "lax",
     });
 
     return res.json({ message: "Logged out successfully" });
