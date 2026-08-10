@@ -1,14 +1,16 @@
 const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
 
 const User = require("../models/User");
 const DeliveryPartner = require("../models/DeliveryPartner");
 
-const { generateAccessToken, generateRefreshToken, verifyRefreshToken } = require("../utils/jwt");
+const { generateAccessToken, generateRefreshToken, verifyAccessToken, verifyRefreshToken } = require("../utils/jwt");
 
-const generateTokens = (id, role) => {
+const generateTokens = (id, role, tokenVersion = 0) => {
     const payload = {
         id: id.toString(),
-        role
+        role,
+        tokenVersion,
     };
     return {
         accessToken: generateAccessToken(payload),
@@ -51,10 +53,11 @@ const register = async (req, res) => {
                 name: name,
                 phone: phone,
                 email: email,
-                passwordHash: passwordHash
+                passwordHash: passwordHash,
+                tokenVersion: 0,
             });
 
-            const { accessToken, refreshToken } = generateTokens(partner._id, "DELIVERY_PARTNER");
+            const { accessToken, refreshToken } = generateTokens(partner._id, "DELIVERY_PARTNER", partner.tokenVersion);
 
             setRefreshCookie(res, refreshToken);
 
@@ -78,10 +81,11 @@ const register = async (req, res) => {
             name: name,
             phone: phone,
             email: email,
-            passwordHash: passwordHash
+            passwordHash: passwordHash,
+            tokenVersion: 0,
         });
 
-        const { accessToken, refreshToken } = generateTokens(user._id, "USER");
+        const { accessToken, refreshToken } = generateTokens(user._id, "USER", user.tokenVersion);
 
         setRefreshCookie(res, refreshToken);
 
@@ -111,7 +115,7 @@ const login = async (req, res) => {
                 return res.status(401).json({ message: "Invalid credentials" });
             }
 
-            const { accessToken, refreshToken } = generateTokens(partner._id, "DELIVERY_PARTNER");
+            const { accessToken, refreshToken } = generateTokens(partner._id, "DELIVERY_PARTNER", partner.tokenVersion || 0);
 
             setRefreshCookie(res, refreshToken);
 
@@ -129,7 +133,7 @@ const login = async (req, res) => {
             return res.status(401).json({ message: "Invalid credentials" });
         }
 
-        const { accessToken, refreshToken } = generateTokens(user._id, "USER");
+        const { accessToken, refreshToken } = generateTokens(user._id, "USER", user.tokenVersion || 0);
 
         setRefreshCookie(res, refreshToken);
 
@@ -144,15 +148,23 @@ const login = async (req, res) => {
     }
 };
 
-const refresh = (req, res) => {
+const refresh = async (req, res) => {
     try {
         const token = req.cookies?.refreshToken;
 
         if (!token) {
             return res.status(401).json({ message: "Refresh token missing" });
         }
+
         const decoded = verifyRefreshToken(token);
-        const { accessToken, refreshToken } = generateTokens(decoded.id, decoded.role);
+        const Model = decoded.role === "DELIVERY_PARTNER" ? DeliveryPartner : User;
+        const account = await Model.findById(decoded.id);
+
+        if (!account || account.tokenVersion !== decoded.tokenVersion) {
+            return res.status(401).json({ message: "Invalid or expired refresh token" });
+        }
+
+        const { accessToken, refreshToken } = generateTokens(account._id, decoded.role, account.tokenVersion);
 
         setRefreshCookie(res, refreshToken);
 
@@ -162,7 +174,37 @@ const refresh = (req, res) => {
     }
 };
 
-const logout = (_req, res) => {
+const logout = async (req, res) => {
+    try {
+        let payload;
+        const authHeader = req.headers.authorization;
+
+        if (authHeader && authHeader.startsWith("Bearer ")) {
+            const rawToken = authHeader.split(" ")[1];
+            try {
+                payload = verifyAccessToken(rawToken);
+            } catch {
+                payload = jwt.decode(rawToken);
+            }
+        }
+
+        if (!payload && req.cookies?.refreshToken) {
+            const rawRefresh = req.cookies.refreshToken;
+            try {
+                payload = verifyRefreshToken(rawRefresh);
+            } catch {
+                payload = jwt.decode(rawRefresh);
+            }
+        }
+
+        if (payload && payload.id && payload.role) {
+            const Model = payload.role === "DELIVERY_PARTNER" ? DeliveryPartner : User;
+            await Model.findByIdAndUpdate(payload.id, { $inc: { tokenVersion: 1 } });
+        }
+    } catch (error) {
+        console.error("Failed to increment tokenVersion on logout:", error.message);
+    }
+
     res.clearCookie("refreshToken", {
         httpOnly: true,
         sameSite: "strict",

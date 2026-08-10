@@ -37,7 +37,6 @@ const decryptOrder = (order) => {
 
 const createOrder = async (req, res) => {
 
-    console.log(req.body)
     try {
         const {
             pickupAddress,
@@ -53,8 +52,6 @@ const createOrder = async (req, res) => {
                 message: "User not found",
             });
         }
-
-        console.log("USER:", user)
         const order = await Order.create({
             userId: req.user.id,
             orderNumber: generateOrderNumber(),
@@ -71,9 +68,7 @@ const createOrder = async (req, res) => {
             status: "AVAILABLE",
         });
 
-        console.log("Order created:", order)
         await clearCache();
-        console.log("Cache cleared")
 
         return res.status(201).json({ message: "Order created", order: decryptOrder(order) });
     } catch (error) {
