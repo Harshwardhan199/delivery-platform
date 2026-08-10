@@ -1,6 +1,7 @@
 const Order = require("../models/Order");
 const { decrypt } = require("../utils/crypto");
 const { getRedis } = require("../config/redis");
+const { getIO } = require("../socket");
 
 const CACHE_KEY = "available-orders";
 const CACHE_TTL = 30;
@@ -71,6 +72,19 @@ const decryptAvailableForPartner = (order) => {
     return obj;
 };
 
+const emitSocketEvent = (event, payload, room) => {
+    try {
+        const io = getIO();
+        if (room) {
+            io.to(room).emit(event, payload);
+        } else {
+            io.emit(event, payload);
+        }
+    } catch (e) {
+        console.warn("Socket emit error:", e.message);
+    }
+};
+
 const getAvailableOrders = async (req, res) => {
     try {
         const cached = await getCache();
@@ -96,7 +110,7 @@ const acceptOrder = async (req, res) => {
             { _id: req.params.orderId, status: "AVAILABLE" },
             { $set: { status: "ASSIGNED", deliveryPartner: req.user.id, assignedAt: new Date() } },
             { new: true }
-        );
+        ).populate("deliveryPartner", "name");
 
         if (!order) {
             return res.status(409).json({ message: "Order is no longer available" });
@@ -104,7 +118,13 @@ const acceptOrder = async (req, res) => {
 
         await clearCache();
 
-        return res.json({ message: "Order accepted", order: decryptForPartner(order) });
+        const decrypted = decryptForPartner(order);
+
+        emitSocketEvent("available_orders_updated", null, "delivery_partners");
+        emitSocketEvent("user_orders_updated", { action: "status", order: decrypted }, `user:${order.userId}`);
+        emitSocketEvent("partner_current_order_updated", { order: decrypted }, `user:${req.user.id}`);
+
+        return res.json({ message: "Order accepted", order: decrypted });
     } catch (error) {
         return res.status(500).json({ message: error.message });
     }
@@ -115,7 +135,7 @@ const currentOrder = async (req, res) => {
         const order = await Order.findOne({
             deliveryPartner: req.user.id,
             status: { $in: ["ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"] },
-        });
+        }).populate("deliveryPartner", "name");
 
         return res.json({ order: order ? decryptForPartner(order) : null });
     } catch (error) {
@@ -127,7 +147,7 @@ const updateOrderStatus = async (req, res) => {
     try {
         const { status: newStatus } = req.body;
 
-        const order = await Order.findOne({ _id: req.params.orderId, deliveryPartner: req.user.id });
+        const order = await Order.findOne({ _id: req.params.orderId, deliveryPartner: req.user.id }).populate("deliveryPartner", "name");
 
         if (!order) {
             return res.status(404).json({ message: "Order not found or not assigned to you" });
@@ -152,7 +172,16 @@ const updateOrderStatus = async (req, res) => {
 
         await order.save();
 
-        return res.json({ message: "Order status updated", order: decryptForPartner(order) });
+        const decrypted = decryptForPartner(order);
+
+        emitSocketEvent("user_orders_updated", { action: "status", order: decrypted }, `user:${order.userId}`);
+        emitSocketEvent(
+            "partner_current_order_updated",
+            { order: newStatus === "DELIVERED" ? null : decrypted },
+            `user:${req.user.id}`
+        );
+
+        return res.json({ message: "Order status updated", order: decrypted });
     } catch (error) {
         return res.status(500).json({ message: error.message });
     }

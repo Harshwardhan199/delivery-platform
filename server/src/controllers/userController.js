@@ -3,6 +3,7 @@ const User = require("../models/User");
 
 const { encrypt, decrypt } = require("../utils/crypto");
 const { getRedis } = require("../config/redis");
+const { getIO } = require("../socket");
 
 const CACHE_KEY = "available-orders";
 
@@ -35,8 +36,20 @@ const decryptOrder = (order) => {
     return obj;
 };
 
-const createOrder = async (req, res) => {
+const emitSocketEvent = (event, payload, room) => {
+    try {
+        const io = getIO();
+        if (room) {
+            io.to(room).emit(event, payload);
+        } else {
+            io.emit(event, payload);
+        }
+    } catch (e) {
+        console.warn("Socket emit error:", e.message);
+    }
+};
 
+const createOrder = async (req, res) => {
     try {
         const {
             pickupAddress,
@@ -70,7 +83,12 @@ const createOrder = async (req, res) => {
 
         await clearCache();
 
-        return res.status(201).json({ message: "Order created", order: decryptOrder(order) });
+        const decrypted = decryptOrder(order);
+
+        emitSocketEvent("available_orders_updated", null, "delivery_partners");
+        emitSocketEvent("user_orders_updated", { action: "create", order: decrypted }, `user:${req.user.id}`);
+
+        return res.status(201).json({ message: "Order created", order: decrypted });
     } catch (error) {
         return res.status(400).json({ message: error.message });
     }
@@ -117,7 +135,12 @@ const updateOrder = async (req, res) => {
         await order.save();
         await clearCache();
 
-        return res.json({ message: "Order updated", order: decryptOrder(order) });
+        const decrypted = decryptOrder(order);
+
+        emitSocketEvent("available_orders_updated", null, "delivery_partners");
+        emitSocketEvent("user_orders_updated", { action: "update", order: decrypted }, `user:${req.user.id}`);
+
+        return res.json({ message: "Order updated", order: decrypted });
     } catch (error) {
         return res.status(400).json({ message: error.message });
     }
@@ -135,6 +158,9 @@ const removeOrder = async (req, res) => {
 
         await order.deleteOne();
         await clearCache();
+
+        emitSocketEvent("available_orders_updated", null, "delivery_partners");
+        emitSocketEvent("user_orders_updated", { action: "delete", orderId: req.params.orderId }, `user:${req.user.id}`);
 
         return res.json({ message: "Order deleted" });
     } catch (error) {

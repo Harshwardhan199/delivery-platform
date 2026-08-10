@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api";
 import { useAuth } from "../context/AuthContext";
+import { socket, updateSocketAuth } from "../socket";
 
 export default function Order() {
   const { user } = useAuth();
@@ -40,6 +41,17 @@ export default function Order() {
     }
 
     fetchOrders();
+    updateSocketAuth();
+
+    const handleUserOrdersUpdated = () => {
+      fetchOrders();
+    };
+
+    socket.on("user_orders_updated", handleUserOrdersUpdated);
+
+    return () => {
+      socket.off("user_orders_updated", handleUserOrdersUpdated);
+    };
   }, [user, navigate]);
 
   const handleCreateOrder = async (e) => {

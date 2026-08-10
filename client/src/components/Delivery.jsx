@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api";
 import { useAuth } from "../context/AuthContext";
+import { socket, updateSocketAuth } from "../socket";
 
 export default function Delivery() {
   const { user } = useAuth();
@@ -48,12 +49,28 @@ export default function Delivery() {
     }
 
     fetchData();
+    updateSocketAuth();
 
-    const interval = setInterval(() => {
+    const handleAvailableUpdated = () => {
       fetchAvailableOrders();
-    }, 3000);
+    };
 
-    return () => clearInterval(interval);
+    const handleCurrentUpdated = (data) => {
+      if (data && data.order !== undefined) {
+        setCurrentOrder(data.order);
+      } else {
+        fetchData();
+      }
+      fetchAvailableOrders();
+    };
+
+    socket.on("available_orders_updated", handleAvailableUpdated);
+    socket.on("partner_current_order_updated", handleCurrentUpdated);
+
+    return () => {
+      socket.off("available_orders_updated", handleAvailableUpdated);
+      socket.off("partner_current_order_updated", handleCurrentUpdated);
+    };
   }, [user, navigate]);
 
   const handleAcceptOrder = async (orderId) => {

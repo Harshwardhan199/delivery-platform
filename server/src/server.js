@@ -1,11 +1,13 @@
 require("dotenv").config();
 
-const express = require("express")
+const http = require("http");
+const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
 
 const { connectMongo } = require("./config/db");
 const { connectRedis } = require("./config/redis");
+const { initSocket } = require("./socket");
 
 const authRoutes = require("./routes/authRoutes");
 const userRoutes = require("./routes/userRoutes");
@@ -13,6 +15,9 @@ const orderRoutes = require("./routes/orderRoutes");
 const deliveryPartnerRoutes = require("./routes/deliveryPartnerRoutes");
 
 const app = express();
+const server = http.createServer(app);
+
+initSocket(server);
 
 app.use(
   cors({
@@ -39,7 +44,7 @@ const startServer = async () => {
     await connectMongo();
     await connectRedis();
 
-    app.listen(PORT, () => {
+    server.listen(PORT, () => {
       console.log(`\nServer running on http://localhost:${PORT}`);
     });
   } catch (err) {
